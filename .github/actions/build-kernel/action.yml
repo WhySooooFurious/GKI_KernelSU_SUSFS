@@ -135,39 +135,57 @@ runs:
         else
           # Plain kbuild: the tree has no GKI build.sh and no bazel kbuild
           # (vendor device trees, e.g. e3q sm8650). Build with the runner's
-          # aarch64 cross-compiler; the committed e3q_kernel.config (the ROM
-          # kernel's own resolved .config) gives an identical symbol set, so
-          # the ROM's prebuilt vendor modules load against this kernel.
+          # aarch64 cross-compiler. The ROM's own resolved .config
+          # (e3q_kernel.config) is the base so the symbol set is identical and
+          # the ROM's prebuilt vendor modules load; the feature options the
+          # set-kernel-config steps wrote into gki_defconfig (which plain
+          # kbuild ignores) are re-applied on top by diffing gki_defconfig
+          # against its pristine git copy.
           sudo apt-get install -y gcc-aarch64-linux-gnu flex bison
+          export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
           if [ -n "${{ inputs.kernel_source }}" ] && [ -f "${GITHUB_WORKSPACE}/config/e3q_kernel.config" ]; then
             cp "${GITHUB_WORKSPACE}/config/e3q_kernel.config" common/.config
             # The stock config sets WERROR; the runner's gcc warns on code
             # the ROM's clang did not. CRCs are unaffected by this flag.
             sed -i 's/^CONFIG_WERROR=y/CONFIG_WERROR=n/' common/.config || true
-            # The set-kernel-config steps write GKI build fragments, which a
-            # plain kbuild ignores. Set the root symbols directly instead.
-            for sym in \
-              CONFIG_KSU \
-              CONFIG_KSU_SUSFS \
-              CONFIG_KSU_SUSFS_SUS_PATH \
-              CONFIG_KSU_SUSFS_SUS_MOUNT \
-              CONFIG_KSU_SUSFS_SUS_KSTAT \
-              CONFIG_KSU_SUSFS_SPOOF_UNAME \
-              CONFIG_KSU_SUSFS_ENABLE_LOG \
-              CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS \
-              CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
-              CONFIG_KSU_SUSFS_SUS_MAP \
-              CONFIG_KSU_SUSFS_OPEN_REDIRECT
-            do
-              grep -qx "$sym=y" common/.config || echo "$sym=y" >> common/.config
-            done
+            DEF=arch/arm64/configs/gki_defconfig
+            if [ -f "common/$DEF" ]; then
+              # The set-kernel-config steps only touched the working tree, so
+              # HEAD is still the pristine defconfig they started from.
+              git -C common show "HEAD:$DEF" > /tmp/pristine_gki_defconfig 2>/dev/null || cp "common/$DEF" /tmp/pristine_gki_defconfig
+              # Lines in the modified defconfig that the pristine lacks are the
+              # feature options the set-kernel-config steps added.
+              grep -vxFf /tmp/pristine_gki_defconfig "common/$DEF" > /tmp/feature_opts 2>/dev/null || true
+              while IFS= read -r line; do
+                case "$line" in
+                  CONFIG_*=*)
+                    key="${line%%=*}"
+                    value="${line#*=}"
+                    case "$value" in
+                      y) bash common/scripts/config --file common/.config --enable "$key" ;;
+                      m) bash common/scripts/config --file common/.config --module "$key" ;;
+                      n) bash common/scripts/config --file common/.config --disable "$key" ;;
+                      *) bash common/scripts/config --file common/.config --set-val "$key" "$value" ;;
+                    esac
+                    ;;
+                esac
+              done < /tmp/feature_opts
+              echo "Feature options re-applied onto ROM config: $(wc -l < /tmp/feature_opts)"
+            fi
+            # Baseband Guard is an LSM: CONFIG_BBG=y alone does not enable it,
+            # it must also be listed in CONFIG_LSM. The BBG setup prints the
+            # expected "manually set your defconfig" line but never writes it,
+            # and the GKI fragment path never does either, so do it here.
+            if grep -qx 'CONFIG_BBG=y' common/.config; then
+              if ! grep '^CONFIG_LSM=' common/.config | grep -q 'baseband_guard'; then
+                cur="$(grep '^CONFIG_LSM=' common/.config | sed 's/^CONFIG_LSM="\([^"]*\)"$/\1/')"
+                [ -n "$cur" ] && sed -i "s/^CONFIG_LSM=\".*\"$/CONFIG_LSM=\"$cur,baseband_guard\"/" common/.config
+              fi
+            fi
+            grep -qx 'CONFIG_KSU=y' common/.config || { echo "ERROR: CONFIG_KSU not set after applying feature options (check the Kconfig depends)" >&2; exit 1; }
+            grep -qx 'CONFIG_KSU_SUSFS=y' common/.config || { echo "ERROR: CONFIG_KSU_SUSFS not set after applying feature options (check the SUSFS Kconfig)" >&2; exit 1; }
           fi
-          export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
           make -C common -j"$(nproc)" olddefconfig
-          if [ -n "${{ inputs.kernel_source }}" ]; then
-            grep -qx 'CONFIG_KSU=y' common/.config || { echo "ERROR: CONFIG_KSU did not survive olddefconfig (check the Kconfig depends)" >&2; exit 1; }
-            grep -qx 'CONFIG_KSU_SUSFS=y' common/.config || { echo "ERROR: CONFIG_KSU_SUSFS did not survive olddefconfig (check the SUSFS Kconfig)" >&2; exit 1; }
-          fi
           make -C common -j"$(nproc)" Image
         fi
 
