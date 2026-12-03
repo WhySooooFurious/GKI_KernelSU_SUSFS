@@ -21,7 +21,9 @@ runs:
     - name: Set up Zig
       uses: jetsung/setup-zig@v0.0.4
       with:
-        version: master
+        # Pinned: 'master' is a moving target and a newer zig stopped
+        # resolving libc headers under -ffreestanding, breaking the build.
+        version: 0.17.1
 
     - name: Build and package matching metamodule
       id: package
@@ -50,10 +52,13 @@ runs:
         mkdir -p "$source_dir/bin"
         (
           cd "$source_dir/userspace/src"
-          zig cc -target aarch64-linux -Oz -mcmodel=tiny -static -nostdlib \
-            -ffreestanding -fno-unwind-tables -fno-ident -Wno-invalid-noreturn \
+          # No -ffreestanding/-nostdlib: nm.c uses real libc (malloc/strlen/
+          # readdir/fgetxattr/flock); let zig link its bundled libc + headers
+          # so the binary is still a self-contained static executable.
+          zig cc -target aarch64-linux -Oz -mcmodel=tiny -static \
+            -fno-unwind-tables -fno-ident -Wno-invalid-noreturn \
             -Wl,--entry=_start nm.c -o ../../bin/nm-arm64
-          zig cc -target arm-linux -Oz -static -nostdlib -ffreestanding \
+          zig cc -target arm-linux -Oz -static \
             -fno-unwind-tables -fno-ident -Wno-invalid-noreturn \
             -ffunction-sections -fdata-sections -Wl,--gc-sections \
             -Wl,--entry=_start nm.c -o ../../bin/nm-arm
