@@ -12,9 +12,13 @@ runs:
         if [ -f "build/build.sh" ]; then
           # Old build system (5.10, 5.15, early 6.1)
           sed -i 's/-dirty//' common/scripts/setlocalversion
-        else
-          # Bazel build system (newer kernels)
+        elif [ -f "tools/bazel" ]; then
+          # Bazel build system (newer GKI kernels)
           sed -i "/stable_scmversion_cmd/s/-maybe-dirty//g" build/kernel/kleaf/impl/stamp.bzl
+          sed -i 's/-dirty//' common/scripts/setlocalversion
+        else
+          # Flat GKI-1.0 tree (no build/build.sh, no tools/bazel) - vendor
+          # device kernels. No bazel stamp.bzl; just clean setlocalversion.
           sed -i 's/-dirty//' common/scripts/setlocalversion
         fi
 
