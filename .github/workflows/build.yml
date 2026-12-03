@@ -67,6 +67,11 @@ on:
         required: false
         type: boolean
         default: false
+      kernel_source:
+        description: 'Custom kernel source: "<repo URL> <commit SHA>". Empty = stock GKI manifest sync.'
+        required: false
+        type: string
+        default: ""
       allow_version_mismatch:
         required: false
         type: boolean
@@ -166,6 +171,7 @@ jobs:
           android_version: ${{ inputs.android_version }}
           kernel_version: ${{ inputs.kernel_version }}
           os_patch_level: ${{ inputs.os_patch_level }}
+          kernel_source: ${{ inputs.kernel_source }}
 
       - name: Spoof /proc/config.gz With Stock Config
         uses: ./.github/actions/stock-config
@@ -506,6 +512,7 @@ jobs:
           version: ${{ inputs.version }}
           page_size: ${{ inputs.page_size }}
           bypass: "false"
+          kernel_source: ${{ inputs.kernel_source }}
 
       - name: Build Bypass Kernel
         if: ${{ inputs.allow_version_mismatch == true || inputs.allow_version_mismatch == 'true' }}
@@ -519,6 +526,7 @@ jobs:
           version: ${{ inputs.version }}
           page_size: ${{ inputs.page_size }}
           bypass: "true"
+          kernel_source: ${{ inputs.kernel_source }}
 
       - name: Patch AnyKernel3 for Bypass
         if: ${{ inputs.allow_version_mismatch == true || inputs.allow_version_mismatch == 'true' }}

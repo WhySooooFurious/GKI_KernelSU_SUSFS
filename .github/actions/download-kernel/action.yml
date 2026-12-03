@@ -14,6 +14,10 @@ inputs:
   os_patch_level:
     description: 'OS patch level (e.g. 2024-01)'
     required: true
+  kernel_source:
+    description: 'Custom kernel source: "<repo URL> <commit SHA>". Empty = stock GKI manifest sync.'
+    required: false
+    default: ''
 
 outputs:
   deprecated_branch:
@@ -32,6 +36,31 @@ runs:
       working-directory: ${{ github.workspace }}/kernel
       run: |
         set -euo pipefail
+
+        # Custom kernel source (vendor device trees, e.g. e3q sm8650): clone
+        # the exact tree + commit instead of the stock GKI manifest sync.
+        # .scmversion pins scripts/setlocalversion's output to the ROM
+        # kernel's local version string, so the built Image's vermagic
+        # matches the ROM's prebuilt vendor modules exactly.
+        if [ -n "${{ inputs.kernel_source }}" ]; then
+          KS_REPO=$(echo "${{ inputs.kernel_source }}" | awk '{print $1}')
+          KS_COMMIT=$(echo "${{ inputs.kernel_source }}" | awk '{print $2}')
+          if [ -z "$KS_REPO" ] || [ -z "$KS_COMMIT" ]; then
+            echo "ERROR: kernel_source needs '<repo URL> <commit SHA>'" >&2
+            exit 1
+          fi
+          git clone --depth=1 "$KS_REPO" common
+          git -C common fetch --depth=1 origin "$KS_COMMIT"
+          git -C common checkout --detach "$KS_COMMIT"
+          if [ "$(git -C common rev-parse HEAD)" != "$KS_COMMIT" ]; then
+            echo "ERROR: kernel source HEAD mismatch (expected $KS_COMMIT)" >&2
+            exit 1
+          fi
+          printf -- '-g%s' "$(echo "$KS_COMMIT" | cut -c1-12)" > common/.scmversion
+          echo "KERNEL_SOURCE_COMMIT=$KS_COMMIT" >> "$GITHUB_ENV"
+          echo "[+] Custom kernel source: $KS_REPO @ $KS_COMMIT (local version pinned to $(cat common/.scmversion))"
+          exit 0
+        fi
 
         # Derive android and kernel from combined version when available
          VERSION="${{ inputs.version }}"

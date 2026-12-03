@@ -53,6 +53,10 @@ on:
         description: "Keep stock KMI generation suffix in kernel version (fix #265)"
         type: boolean
         default: false
+      kernel_source:
+        description: "Custom kernel source: '<repo URL> <commit SHA>' (empty = stock GKI sync). The built kernel then matches the ROM kernel's version string + symbol versions, so the ROM's prebuilt vendor modules load."
+        type: string
+        default: ""
       commit_mode:
         description: "latest = branch tips, verified = audited pins"
         required: false
@@ -796,6 +800,7 @@ jobs:
       droidspaces_commit: ${{ needs.resolve-sources.outputs.droidspaces_commit }}
       brand_name: ${{ inputs.brand_name }}
       keep_kmi: ${{ inputs.keep_kmi || false }}
+      kernel_source: ${{ inputs.kernel_source }}
       os_patch_level: ${{ inputs.os_patch_level || 'All' }}
       allow_version_mismatch: ${{ inputs.allow_version_mismatch || false }}
       page_size: ${{ inputs.page_size || '4k' }}

@@ -19,6 +19,11 @@ inputs:
     required: false
     type: string
     default: "false"
+  kernel_source:
+    description: 'Custom kernel source: "<repo URL> <commit SHA>". Empty = stock GKI manifest sync.'
+    required: false
+    type: string
+    default: ""
 runs:
   using: composite
   steps:
@@ -104,7 +109,7 @@ runs:
           LTO=thin \
           BUILD_CONFIG=common/build.config.gki.aarch64 \
           build/build.sh -j"$(nproc)"
-        else
+        elif [ -f "tools/bazel" ]; then
           sed -i '/name = "kernel_aarch64",/a\    check_defconfig = "disabled",' common/BUILD.bazel
           PAGE_SIZE_FLAGS=()
           if [ "$PAGE_SIZE" = "16k" ]; then
@@ -127,6 +132,43 @@ runs:
             "${PAGE_SIZE_FLAGS[@]}" \
             --disk_cache=/home/runner/.cache/bazel \
             "$BAZEL_TARGET"
+        else
+          # Plain kbuild: the tree has no GKI build.sh and no bazel kbuild
+          # (vendor device trees, e.g. e3q sm8650). Build with the runner's
+          # aarch64 cross-compiler; the committed e3q_kernel.config (the ROM
+          # kernel's own resolved .config) gives an identical symbol set, so
+          # the ROM's prebuilt vendor modules load against this kernel.
+          sudo apt-get install -y gcc-aarch64-linux-gnu flex bison
+          if [ -n "${{ inputs.kernel_source }}" ] && [ -f "${GITHUB_WORKSPACE}/config/e3q_kernel.config" ]; then
+            cp "${GITHUB_WORKSPACE}/config/e3q_kernel.config" common/.config
+            # The stock config sets WERROR; the runner's gcc warns on code
+            # the ROM's clang did not. CRCs are unaffected by this flag.
+            sed -i 's/^CONFIG_WERROR=y/CONFIG_WERROR=n/' common/.config || true
+            # The set-kernel-config steps write GKI build fragments, which a
+            # plain kbuild ignores. Set the root symbols directly instead.
+            for sym in \
+              CONFIG_KSU \
+              CONFIG_KSU_SUSFS \
+              CONFIG_KSU_SUSFS_SUS_PATH \
+              CONFIG_KSU_SUSFS_SUS_MOUNT \
+              CONFIG_KSU_SUSFS_SUS_KSTAT \
+              CONFIG_KSU_SUSFS_SPOOF_UNAME \
+              CONFIG_KSU_SUSFS_ENABLE_LOG \
+              CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS \
+              CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
+              CONFIG_KSU_SUSFS_SUS_MAP \
+              CONFIG_KSU_SUSFS_OPEN_REDIRECT
+            do
+              grep -qx "$sym=y" common/.config || echo "$sym=y" >> common/.config
+            done
+          fi
+          export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
+          make -C common -j"$(nproc)" olddefconfig
+          if [ -n "${{ inputs.kernel_source }}" ]; then
+            grep -qx 'CONFIG_KSU=y' common/.config || { echo "ERROR: CONFIG_KSU did not survive olddefconfig (check the Kconfig depends)" >&2; exit 1; }
+            grep -qx 'CONFIG_KSU_SUSFS=y' common/.config || { echo "ERROR: CONFIG_KSU_SUSFS did not survive olddefconfig (check the SUSFS Kconfig)" >&2; exit 1; }
+          fi
+          make -C common -j"$(nproc)" Image
         fi
 
     - name: 'Verify Page Size in Generated .config'
@@ -222,6 +264,11 @@ runs:
         if [ -f "/home/runner/out/dist/Image" ]; then
           echo "Found Image at /home/runner/out/dist/Image"
           cp "/home/runner/out/dist/Image" "${{ github.workspace }}/AnyKernel3/$DEST"
+          exit 0
+        fi
+        if [ -f "common/arch/arm64/boot/Image" ]; then
+          echo "Found Image at common/arch/arm64/boot/Image (plain kbuild)"
+          cp "common/arch/arm64/boot/Image" "${{ github.workspace }}/AnyKernel3/$DEST"
           exit 0
         fi
 
