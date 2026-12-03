@@ -150,9 +150,14 @@ runs:
             sed -i 's/^CONFIG_WERROR=y/CONFIG_WERROR=n/' common/.config || true
             DEF=arch/arm64/configs/gki_defconfig
             if [ -f "common/$DEF" ]; then
-              # The set-kernel-config steps only touched the working tree, so
-              # HEAD is still the pristine defconfig they started from.
-              git -C common show "HEAD:$DEF" > /tmp/pristine_gki_defconfig 2>/dev/null || cp "common/$DEF" /tmp/pristine_gki_defconfig
+              # The set-kernel-config steps modified the working-tree
+              # gki_defconfig, and the later Clean-Kernel-Flags step commits it
+              # (so HEAD is no longer the pristine). Read the pristine from the
+              # ROM commit itself (the detached base, still present as the
+              # commit's parent); the working-tree file is the modified one.
+              ROM_COMMIT="${{ inputs.kernel_source }}"
+              ROM_COMMIT="${ROM_COMMIT##* }"
+              git -C common show "$ROM_COMMIT:$DEF" > /tmp/pristine_gki_defconfig 2>/dev/null || cp "common/$DEF" /tmp/pristine_gki_defconfig
               # Lines in the modified defconfig that the pristine lacks are the
               # feature options the set-kernel-config steps added.
               grep -vxFf /tmp/pristine_gki_defconfig "common/$DEF" > /tmp/feature_opts 2>/dev/null || true
