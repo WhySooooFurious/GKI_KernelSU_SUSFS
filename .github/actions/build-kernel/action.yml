@@ -134,15 +134,48 @@ runs:
             "$BAZEL_TARGET"
         else
           # Plain kbuild: the tree has no GKI build.sh and no bazel kbuild
-          # (vendor device trees, e.g. e3q sm8650). Build with the runner's
-          # aarch64 cross-compiler. The ROM's own resolved .config
-          # (e3q_kernel.config) is the base so the symbol set is identical and
-          # the ROM's prebuilt vendor modules load; the feature options the
-          # set-kernel-config steps wrote into gki_defconfig (which plain
-          # kbuild ignores) are re-applied on top by diffing gki_defconfig
-          # against its pristine git copy.
-          sudo apt-get install -y gcc-aarch64-linux-gnu flex bison
-          export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
+          # (vendor device trees, e.g. e3q sm8650). Build with the ROM's own
+          # Clang (r596125) so the built Image's symbol CRCs match the ROM's
+          # prebuilt vendor modules. A GCC build diverges on struct layouts,
+          # changing every modversions CRC, so the 490 vendor modules refuse
+          # to load and the device bootloops. The ROM built its kernel with
+          # clang r596125 (22.0.2); download that exact toolchain from the
+          # Android prebuilts and point the build at it. The ROM's own
+          # resolved .config (e3q_kernel.config) is the base so the symbol
+          # set is identical; the feature options the set-kernel-config steps
+          # wrote into gki_defconfig (which plain kbuild ignores) are
+          # re-applied on top by diffing gki_defconfig against its pristine
+          # git copy.
+          sudo apt-get install -y flex bison
+          # Fetch the ROM's exact Clang (r596125, 22.0.2) via a shallow sparse
+          # clone pinned to the commit the ROM's own tree checked out, so the
+          # toolchain is byte-identical to the one that built the ROM kernel.
+          # A direct zip URL 400s (googlesource refuses to zip that directory),
+          # so clone the tree and sparse-checkout only the toolchain.
+          CLANG_ROOT="/home/runner/clang-r596125"
+          CLANG_COMMIT="29182889399818f97baa65ea238c80e8117981eb"
+          if [ ! -x "$CLANG_ROOT/clang-r596125/bin/clang" ]; then
+            rm -rf "$CLANG_ROOT"
+            git clone --depth 1 --filter=blob:none --sparse --no-checkout \
+              "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86" "$CLANG_ROOT"
+            git -C "$CLANG_ROOT" sparse-checkout set clang-r596125
+            git -C "$CLANG_ROOT" checkout -q "$CLANG_COMMIT"
+          fi
+          TBBIN="$CLANG_ROOT/clang-r596125/bin"
+          export PATH="$TBBIN:$PATH"
+          export LD_LIBRARY_PATH="$TBBIN/../lib:$LD_LIBRARY_PATH"
+          "$TBBIN/clang" --version
+          export ARCH=arm64
+          export CC=clang
+          # kbuild auto-adds --target=aarch64-linux-gnu when CC=clang +
+          # ARCH=arm64, but does NOT auto-select the LLVM tools (it falls back
+          # to the host GNU objcopy/nm/ar/strip/ld, which cannot read the
+          # aarch64 objects). Point the per-tool variables at the toolchain.
+          export LD=ld.lld
+          export OBJCOPY=llvm-objcopy
+          export NM=llvm-nm
+          export AR=llvm-ar
+          export STRIP=llvm-strip
           if [ -n "${{ inputs.kernel_source }}" ] && [ -f "${GITHUB_WORKSPACE}/config/e3q_kernel.config" ]; then
             cp "${GITHUB_WORKSPACE}/config/e3q_kernel.config" common/.config
             # The stock config sets WERROR; the runner's gcc warns on code
